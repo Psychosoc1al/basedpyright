@@ -393,6 +393,13 @@ export class WorkspaceFactory implements IWorkspaceFactory {
 
         const regularWorkspaces = this.getNonDefaultWorkspaces(WellKnownWorkspaceKinds.Regular);
 
+        // For git: URIs (e.g. VS Code Git diff panes), match against regular workspaces
+        // using the corresponding file: URI so multi-root workspaces pick the right root.
+        if (bestInstance === undefined && uri.scheme === 'git') {
+            const fileUri = Uri.file(uri.getPath(), this._serviceProvider);
+            bestInstance = this.getContainingWorkspace(fileUri);
+        }
+
         // If it's not in a tracked workspace, see if we only have regular workspaces with the same
         // length root path (basically, the same workspace with just different python paths)
         if (
@@ -400,7 +407,7 @@ export class WorkspaceFactory implements IWorkspaceFactory {
             regularWorkspaces.every(
                 (w) =>
                     w.rootUri.scheme === regularWorkspaces[0].rootUri.scheme &&
-                    (w.rootUri.scheme === uri.scheme || uri.isUntitled()) &&
+                    (w.rootUri.scheme === uri.scheme || uri.isUntitled() || uri.scheme === 'git') &&
                     w.rootUri.equals(regularWorkspaces[0].rootUri)
             )
         ) {

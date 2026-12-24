@@ -1568,7 +1568,7 @@ export abstract class LanguageServerBase implements LanguageServerInterface, Dis
             resultId: sourceFile?.getDiagnosticVersion()?.toString(),
             items: [],
         };
-        if (!canNavigateToFile(workspace.service.fs, uri) || token.isCancellationRequested) {
+        if (uri.scheme === 'git' || !canNavigateToFile(workspace.service.fs, uri) || token.isCancellationRequested) {
             return result;
         }
 
@@ -1854,7 +1854,10 @@ export abstract class LanguageServerBase implements LanguageServerInterface, Dis
         return {
             uri: this.convertUriToLspUriString(fs, fileDiagnostics.fileUri),
             version: fileDiagnostics.version,
-            diagnostics: this._convertDiagnostics(fs, fileDiagnostics.diagnostics),
+            diagnostics:
+                fileDiagnostics.fileUri.scheme === 'git'
+                    ? []
+                    : this._convertDiagnostics(fs, fileDiagnostics.diagnostics),
         };
     }
 

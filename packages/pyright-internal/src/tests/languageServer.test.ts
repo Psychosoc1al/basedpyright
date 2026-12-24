@@ -14,6 +14,7 @@ import {
     ConfigurationItem,
     DidChangeWorkspaceFoldersNotification,
     DidCloseTextDocumentNotification,
+    DidOpenTextDocumentNotification,
     DocumentDiagnosticRequest,
     DiagnosticSeverity,
     DidChangeTextDocumentNotification,
@@ -1355,6 +1356,88 @@ describe(`Basic language server tests`, () => {
                 info.notifications[0].message ===
                     'invalid diagnosticMode: "asdf". valid options are "workspace" or "openFilesOnly"'
             );
+        });
+    });
+
+    describe('git: diff URIs', () => {
+        test('pull diagnostics suppressed for git: URI while normal file: URI still reports errors', async () => {
+            const code = `
+// @filename: test.py
+//// x: int = [|/*marker*/"not an int"|]
+    `;
+            const info = await runLanguageServer(
+                DEFAULT_WORKSPACE_ROOT,
+                code,
+                /* callInitialize */ true,
+                undefined,
+                undefined,
+                /* supportsBackgroundThread */ true,
+                /* supportsPullDiagnostics */ true
+            );
+
+            await openFile(info, 'marker');
+            const fileUri = info.testData.markerPositions.get('marker')!.fileUri.toString();
+            const gitUri = `${fileUri.replace(/^file:\/\//, 'git:')}?%7B%22ref%22%3A%22~%22%7D`;
+
+            info.connection.sendNotification(DidOpenTextDocumentNotification.type, {
+                textDocument: {
+                    uri: gitUri,
+                    languageId: 'python',
+                    version: 1,
+                    text: 'x: int = "not an int"\n',
+                },
+            });
+
+            const gitReport: any = await info.connection.sendRequest(DocumentDiagnosticRequest.type, {
+                textDocument: { uri: gitUri },
+            });
+            assert.strictEqual(gitReport?.kind, 'full');
+            assert.strictEqual(gitReport?.items?.length ?? 0, 0);
+
+            const fileReport: any = await info.connection.sendRequest(DocumentDiagnosticRequest.type, {
+                textDocument: { uri: fileUri },
+            });
+            assert.strictEqual(fileReport?.kind, 'full');
+            assert.ok((fileReport?.items?.length ?? 0) > 0);
+        });
+
+        test('push diagnostics suppressed for git: URI while normal file: URI still reports errors', async () => {
+            const code = `
+// @filename: test.py
+//// x: int = [|/*marker*/"not an int"|]
+    `;
+            const info = await runLanguageServer(
+                DEFAULT_WORKSPACE_ROOT,
+                code,
+                /* callInitialize */ true,
+                undefined,
+                undefined,
+                /* supportsBackgroundThread */ true,
+                /* supportsPullDiagnostics */ false
+            );
+
+            await openFile(info, 'marker');
+            const fileUri = info.testData.markerPositions.get('marker')!.fileUri.toString();
+            const gitUri = `${fileUri.replace(/^file:\/\//, 'git:')}?%7B%22ref%22%3A%22~%22%7D`;
+
+            info.connection.sendNotification(DidOpenTextDocumentNotification.type, {
+                textDocument: {
+                    uri: gitUri,
+                    languageId: 'python',
+                    version: 1,
+                    text: 'x: int = "not an int"\n',
+                },
+            });
+
+            const diagnostics = await waitForDiagnostics(info);
+            const fileDiag = diagnostics.find((d) => d.uri === fileUri);
+            assert(fileDiag);
+            assert.ok(fileDiag.diagnostics.length > 0);
+
+            const gitDiag = diagnostics.find((d) => d.uri === gitUri);
+            if (gitDiag) {
+                assert.strictEqual(gitDiag.diagnostics.length, 0);
+            }
         });
     });
 });

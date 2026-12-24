@@ -8,7 +8,7 @@ import assert from 'assert';
 
 import { CancellationToken } from 'vscode-jsonrpc';
 import { InvalidatedReason } from '../analyzer/backgroundAnalysisProgram';
-import { getNextServiceId } from '../analyzer/service';
+import { AnalyzerService, getNextServiceId } from '../analyzer/service';
 import { SourceEnumerator } from '../analyzer/sourceEnumerator';
 import { IPythonMode } from '../analyzer/sourceFile';
 import { NullConsole } from '../common/console';
@@ -16,6 +16,7 @@ import { CommandLineOptions } from '../common/commandLineOptions';
 import { combinePaths, getDirectoryPath, normalizeSlashes } from '../common/pathUtils';
 import { Uri } from '../common/uri/uri';
 import { getFileSpec, UriEx } from '../common/uri/uriUtils';
+import { WorkspaceFactory } from '../workspaceFactory';
 import { TestFileSystem } from './harness/vfs/filesystem';
 import { parseTestData } from './harness/fourslash/fourSlashParser';
 import { parseAndGetTestState, TestState } from './harness/fourslash/testState';
@@ -974,6 +975,72 @@ test('untitled files are treated as virtual and survive setTrackedFiles', () => 
     program.setTrackedFiles([]);
 
     assert.strictEqual(sourceFileInfo.isTracked, true);
+});
+
+test('git: files are treated as virtual in setFileOpened', () => {
+    const state = parseAndGetTestState('', '/projectRoot').state;
+    const service = state.workspace.service;
+    const program = service.test_program;
+    const uri = Uri.parse(
+        'git:/projectRoot/test.py?%7B%22path%22%3A%22%2FprojectRoot%2Ftest.py%22%2C%22ref%22%3A%22~%22%7D',
+        state.serviceProvider
+    );
+
+    service.setFileOpened(uri, 1, 'value = 1', IPythonMode.None);
+
+    const sourceFileInfo = program.getSourceFileInfo(uri);
+    assert(sourceFileInfo);
+    assert.strictEqual(sourceFileInfo.isVirtual, true);
+    assert.strictEqual(sourceFileInfo.isTracked, true);
+
+    // Virtual files should survive tracked-file refresh since they
+    // are in-memory-only and don't participate in disk enumeration.
+    program.setTrackedFiles([]);
+    assert.strictEqual(sourceFileInfo.isTracked, true);
+
+    service.setFileClosed(uri);
+    assert.strictEqual(program.getSourceFileInfo(uri), undefined);
+});
+
+test('WorkspaceFactory matches git: URIs to the containing regular workspace', async () => {
+    const state = parseAndGetTestState('', '/projectRootA').state;
+    const createService = () =>
+        ({
+            isTracked: () => false,
+            hasSourceFile: () => false,
+            dispose: () => {},
+            setServiceName: () => {},
+        } as unknown as AnalyzerService);
+
+    const factory = new WorkspaceFactory(
+        new NullConsole(),
+        createService,
+        (w) => w.isInitialized.resolve(),
+        () => {},
+        state.serviceProvider
+    );
+
+    const rootA = Uri.file('/projectRootA', state.serviceProvider);
+    const rootB = Uri.file('/projectRootB', state.serviceProvider);
+    factory.handleInitialize({
+        processId: null,
+        rootUri: null,
+        capabilities: {},
+        workspaceFolders: [
+            { name: 'A', uri: rootA.toString() },
+            { name: 'B', uri: rootB.toString() },
+        ],
+    });
+
+    const gitUriA = Uri.parse(`${rootA.toString().replace(/^file:\/\//, 'git:')}/foo.py`, state.serviceProvider);
+    const gitUriB = Uri.parse(`${rootB.toString().replace(/^file:\/\//, 'git:')}/bar.py`, state.serviceProvider);
+
+    const wsA = await factory.getWorkspaceForFile(gitUriA, undefined);
+    const wsB = await factory.getWorkspaceForFile(gitUriB, undefined);
+
+    assert.strictEqual(wsA.workspaceName, 'A');
+    assert.strictEqual(wsB.workspaceName, 'B');
+    factory.clear();
 });
 
 test('file changes cause semantic update', () => {

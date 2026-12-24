@@ -493,6 +493,7 @@ export class TypeServer extends LanguageServerBase {
         };
         if (
             workspace.disableLanguageServices ||
+            uri.scheme === 'git' ||
             !canNavigateToFile(workspace.service.fs, uri) ||
             token.isCancellationRequested
         ) {
